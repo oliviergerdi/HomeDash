@@ -1,0 +1,57 @@
+name: Build HomeDash container
+on:
+  push:
+    branches: [main, codex/server-town]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  test-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/town/package-lock.json
+      - name: Python tests
+        run: python -m unittest discover -v
+      - name: Frontend tests and build
+        working-directory: web/town
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/oliviergerdi/homedash:sha-${{ github.sha }}
+            ghcr.io/oliviergerdi/homedash:latest
+          build-args: VCS_REF=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Save image identity
+        run: |
+          echo '${{ steps.image.outputs.digest }}' > image-digest.txt
+          echo 'ghcr.io/oliviergerdi/homedash:sha-${{ github.sha }}' > image-tag.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-identity
+          path: |
+            image-digest.txt
+            image-tag.txt

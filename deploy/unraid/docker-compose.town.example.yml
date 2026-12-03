@@ -1,0 +1,30 @@
+name: homedash
+networks:
+  docknet:
+    external: true
+services:
+  homedash:
+    container_name: homedash
+    image: ghcr.io/oliviergerdi/homedash:latest
+    restart: unless-stopped
+    environment:
+      TZ: Africa/Johannesburg
+      HOMELAB_CONFIG: /config/config.toml
+      STATE_DIR: /data
+    env_file:
+      - /mnt/user/appdata/homedash/homedash.env
+    volumes:
+      - /mnt/user/appdata/homedash/config.toml:/config/config.toml:ro
+      - /mnt/user/appdata/homedash/ssh:/run/homedash-ssh:ro
+      - /mnt/disk1/homedash/state:/data
+    # Emergency LAN access; normal access is through NPM.
+    # ports:
+    #   - "10.0.0.2:9877:9877"
+    labels:
+      net.unraid.docker.managed: composeman
+      net.unraid.docker.webui: https://homedash.wookiejebus.net/town/
+      homepage.group: System
+      homepage.name: HomeDash
+      homepage.icon: docker.svg
+      homepage.href: https://homedash.wookiejebus.net/town/
+    networks: [docknet]
