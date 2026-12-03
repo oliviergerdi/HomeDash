@@ -1,0 +1,7 @@
+import {useState} from 'react';
+import type {TownState} from '../types';
+import {containerVisual} from '../scene/signals';
+export function ServiceList({state,onSelect}:{state:TownState;onSelect:(id:string)=>void}){
+ const [query,setQuery]=useState('');const match=(text:string)=>text.toLowerCase().includes(query.toLowerCase());
+ return <><h2 id="panel-title">Find your building.</h2><p className="panel-copy">All containers, storage and network nodes stay accessible here.</p><input className="service-search" type="search" placeholder="Search services or devices…" aria-label="Search services" value={query} onChange={e=>setQuery(e.target.value)}/><h3>Containers · {state.containers.length}</h3><div className="service-list">{state.containers.filter(c=>match(c.name+' '+c.compose_project)).map(c=><button className={c.state} key={c.id} onClick={()=>onSelect(c.id)}><span>{c.name}</span><small>{containerVisual(c.state).label}</small></button>)}</div><h3>Internet, LAN & Tailscale</h3><div className="service-list">{state.nodes.filter(n=>match(n.name)).map(n=><button key={n.id} onClick={()=>onSelect(n.id)}><span>{n.name}</span><small>{n.status}</small></button>)}</div><h3>Storage</h3><div className="service-list">{state.volumes.filter(v=>match(v.name+' '+v.mount)).map(v=><button key={v.id} onClick={()=>onSelect(v.id)}><span>{v.mount||v.name}</span><small>{v.percent===null?'Unknown':Math.round(v.percent)+'%'}</small></button>)}</div></>;
+}

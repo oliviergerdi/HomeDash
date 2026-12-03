@@ -1,0 +1,5 @@
+import type {TownState} from '../types';
+export function IncidentList({state,onSelect}:{state:TownState;onSelect:(id:string)=>void}){
+ const stale=state.sources.filter(s=>s.status!=='ok');
+ return <aside className={'attention '+(state.incidents.length?'has-incidents':'')} aria-label="Things needing attention"><h2>{state.incidents.length?`${state.incidents.length} things need a look`:stale.length?'Some observations are missing.':'All quiet.'}</h2>{state.incidents.slice(0,4).map(i=><button key={i.id} className={i.kind==='capacity'?'capacity':''} onClick={()=>onSelect(i.target)}><strong>{i.text}</strong><small>{i.kind==='container_down'?'Unexpected outage · select to inspect':i.kind==='capacity'?'Storage capacity':'Health check needs attention'}</small></button>)}{!state.incidents.length&&<p>{stale.length?'Missing data stays unknown.':'No confirmed active incidents.'}</p>}{stale.map(s=><p className="source-warning" key={s.id}>{s.id}: {s.status} · {s.last_success_at?'last observed '+new Date(s.last_success_at*1000).toLocaleTimeString('en-ZA',{timeZone:'Africa/Johannesburg'}):'not observed'}</p>)}</aside>;
+}
