@@ -17,16 +17,18 @@ from . import config, integrations
 from .core import INTERVAL, lock, log
 from .town.runtime import TownRuntime
 from .town.store import TownStore
+from .town.http import handle_town_request
 
 LISTEN = config.general("listen", "LISTEN", "0.0.0.0:9877")
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.realpath(os.environ.get("STATIC_DIR", os.path.join(APP_DIR, "viz")))
+TOWN_STATIC_DIR = os.path.realpath(os.environ.get("TOWN_STATIC_DIR", os.path.join(APP_DIR, "web", "town", "dist")))
 STATE_DIR = os.environ.get("STATE_DIRECTORY") or os.environ.get("STATE_DIR") or STATIC_DIR
 EDIT_PASSWORD = config.general("edit_password", "EDIT_PASSWORD", "")   # optional: required to save the layout if set
 NODE_KINDS = {"globe", "router", "switch", "server", "nas", "mini", "pc", "ap", "hypervisor", "lxc", "vm", "ups"}
 LINK_TYPES = {"usb"}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json",
-        ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png"}
+        ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".gltf": "model/gltf+json", ".glb": "model/gltf-binary", ".bin": "application/octet-stream", ".jpg": "image/jpeg", ".webp": "image/webp"}
 
 TOWN = None
 TOWN_STORE = None
@@ -447,6 +449,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if handle_town_request(self, TOWN, TOWN_STORE): return
         path = self.path.split("?", 1)[0]
         if path == "/api/state":
             return self._send(200, state_json(), "application/json")
@@ -468,6 +471,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, fetch_poster(src, m.group(2)), "image/jpeg", {"Cache-Control": "public, max-age=43200"})
             except Exception:
                 return self._send(404, b"no poster\n", "text/plain")
+        if path == "/town":
+            return self._send(302, b"", "text/plain", {"Location": "/town/"})
+        if path.startswith("/town/"):
+            try:
+                rel = urllib.parse.unquote(path[len("/town/"):]) or "index.html"
+                full = os.path.realpath(os.path.join(TOWN_STATIC_DIR, rel))
+                if "\x00" not in full and full.startswith(TOWN_STATIC_DIR + os.sep) and os.path.isfile(full):
+                    with open(full, "rb") as f:
+                        return self._send(200, f.read(), MIME.get(os.path.splitext(full)[1], "application/octet-stream"))
+            except (ValueError, OSError): pass
+            return self._send(404, b"not found\n", "text/plain")
         if path in ("/", "/viz"):
             return self._send(302, b"", "text/plain", {"Location": "/viz/"})
         if path.startswith("/viz/"):
@@ -479,6 +493,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"not found\n", "text/plain")
 
     def do_POST(self):
+        if handle_town_request(self, TOWN, TOWN_STORE): return
         path = self.path.split("?", 1)[0]
         if path != "/api/topology":
             return self._send(404, b"not found\n", "text/plain")

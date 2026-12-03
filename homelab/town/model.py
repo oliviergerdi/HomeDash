@@ -2,6 +2,7 @@
 import datetime
 import hashlib
 import math
+import copy
 
 
 def number(value):
@@ -107,3 +108,83 @@ def normalise_state(roles, settings, now):
         links.append({'a': pid, 'b': 'tailnet', 'kind': 'vpn'})
     return {'schema_version': 1, 'collected_at': now, 'sources': sources, 'host': host, 'containers': containers,
             'volumes': volumes, 'nodes': sorted(nodes, key=lambda n: n['id']), 'links': links, 'incidents': incidents}
+
+
+def validate_layout(layout):
+    """Validate geometry as data, including road connectivity and occupied footprints."""
+    if not isinstance(layout, dict) or layout.get('schema_version') != 1 or layout.get('generator_version') != 'island-v1':
+        raise ValueError('unsupported layout version')
+    if not isinstance(layout.get('seed'), str) or not 1 <= len(layout['seed']) <= 64: raise ValueError('seed must be 1–64 characters')
+    def scalar(value, low=-500, high=500):
+        if number(value) is None or not low <= value <= high: raise ValueError('invalid finite geometry coordinate')
+        return value
+    def identifier(value):
+        if not isinstance(value, str) or not 1 <= len(value) <= 256: raise ValueError('invalid entity ID')
+        return value
+    islands = layout.get('terrain', {}).get('islands') if isinstance(layout.get('terrain'), dict) else None
+    if not isinstance(islands, list) or not 1 <= len(islands) <= 64: raise ValueError('invalid terrain')
+    island_ids = set()
+    for island in islands:
+        iid = identifier(island.get('id'))
+        if iid in island_ids: raise ValueError('duplicate island')
+        island_ids.add(iid)
+        for key in ('x', 'z'): scalar(island.get(key))
+        for key in ('radiusX', 'radiusZ'): scalar(island.get(key), 3, 120)
+        scalar(island.get('phase'), -100, 100); scalar(island.get('hillHeight'), 0, 30)
+    roads = layout.get('roads')
+    if not isinstance(roads, list) or not 1 <= len(roads) <= 1000: raise ValueError('invalid roads')
+    grid, adjacent, ids, total = {}, [set() for _ in roads], set(), 0
+    for i, road in enumerate(roads):
+        rid = identifier(road.get('id'))
+        if rid in ids: raise ValueError('duplicate road')
+        ids.add(rid)
+        points = road.get('points')
+        if not isinstance(points, list) or not 2 <= len(points): raise ValueError('invalid road points')
+        total += len(points)
+        if total > 20000: raise ValueError('too many road points')
+        for point in points:
+            if not isinstance(point, list) or len(point) != 2: raise ValueError('invalid road point')
+            x, z = map(scalar, point); cell = (math.floor(x/3.6), math.floor(z/3.6))
+            for dx in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for j, px, pz in grid.get((cell[0]+dx, cell[1]+dz), []):
+                        if j != i and (px-x)**2+(pz-z)**2 <= 3.6**2:
+                            adjacent[i].add(j); adjacent[j].add(i)
+            grid.setdefault(cell, []).append((i, x, z))
+    reached, pending = set(), [0]
+    while pending:
+        i = pending.pop()
+        if i not in reached: reached.add(i); pending.extend(adjacent[i]-reached)
+    if len(reached) != len(roads): raise ValueError('roads must form a connected network')
+    lots = layout.get('lots'); placements = layout.get('placements')
+    if not isinstance(lots, list) or len(lots) > 1000 or not isinstance(placements, dict) or len(placements) > 1000: raise ValueError('invalid lots or placements')
+    lot_by_id = {}
+    for lot in lots:
+        lid = identifier(lot.get('id'))
+        if lid in lot_by_id: raise ValueError('duplicate lot')
+        for key in ('x', 'z', 'rotation'): scalar(lot.get(key))
+        scalar(lot.get('width'), .2, 12)
+        if lot.get('islandId') not in island_ids: raise ValueError('unknown island')
+        if lot.get('category') not in ('media', 'work', 'data', 'tools', 'unassigned', 'topology', 'storage'): raise ValueError('unknown category')
+        lot_by_id[lid] = lot
+    occupied = []
+    for eid, lid in placements.items():
+        identifier(eid)
+        if not isinstance(lid, str) or lid not in lot_by_id: raise ValueError('unknown lot')
+        occupied.append(lot_by_id[lid])
+    if len(set(placements.values())) != len(placements): raise ValueError('lot has multiple occupants')
+    for i, a in enumerate(occupied):
+        for b in occupied[i+1:]:
+            dx, dz = b['x']-a['x'], b['z']-a['z']
+            if dx*dx+dz*dz > ((a['width']+b['width'])*.71)**2: continue
+            axes = [(math.cos(l['rotation']), math.sin(l['rotation'])) for l in (a, b)]
+            axes += [(-z, x) for x, z in axes]
+            overlap = True
+            for ax, az in axes:
+                radii = []
+                for l in (a, b):
+                    c, s = math.cos(l['rotation']), math.sin(l['rotation'])
+                    radii.append(l['width']/2*(abs(ax*c+az*s)+abs(-ax*s+az*c)))
+                if abs(dx*ax+dz*az) >= sum(radii)-.01: overlap = False; break
+            if overlap: raise ValueError('occupied building footprints overlap')
+    return copy.deepcopy(layout)
