@@ -40,3 +40,24 @@ RAM or claiming it is all reclaimable.
 Assets are packaged locally; KayKit CC0 attribution is included. There is no
 runtime CDN dependency for Server Town. The Three.js bundle currently produces
 a size advisory during build; performance was checked on the desktop target.
+
+## Verified deployment · 3 December 2026
+
+The running Compose service is pinned to
+`ghcr.io/oliviergerdi/homedash@sha256:16a4f3d0307853b4deb9bf5b899eaccf6a142b962eaefeafe17248f558a1e236`
+from source commit `e9eb2705727a865f532f6c224390c5ef49ed538f`.
+[Publish workflow](https://github.com/oliviergerdi/HomeDash/actions/runs/47114621734)
+passed. Both HTTPS views, packaged assets, saved seeds, candidate restart
+persistence and invalid-path rejection were verified. Final checks passed:
+41 Python tests and 89 frontend tests; desktop browser console had no errors.
+Live collection reported 59 containers and five host-visible Tailscale peers.
+The temporary candidate was removed. Previous image, Compose, config and legacy
+history remain under `/mnt/disk1/homedash/rollback-before-town` for rollback.
+
+Known source limitation: intentional-stop inference uses the recent 180-second
+Docker event window. Failed event collection or a longer collector outage can
+make manual stops ambiguous. Durable action intent and complete event coverage
+are follow-up work for the Docker control milestone. Host network bytes are
+server-interface totals, not measured WAN throughput. Internet/router status
+stays unknown until a source can actually measure it. Some projected labels can
+overlap at whole-town zoom; the searchable Services list gives exact selection.
