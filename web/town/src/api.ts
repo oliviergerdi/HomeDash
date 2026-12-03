@@ -7,8 +7,8 @@ async function request<T>(path:string,body?:unknown,signal?:AbortSignal):Promise
 export const TownApi={
  getState:(signal?:AbortSignal)=>request<TownState>('state',undefined,signal),
  getLayout:()=>request<{layout:LayoutV1|null}>('layout'),getSettings:()=>request<Settings>('settings'),
- getHistory:(start:number,end:number)=>request<History>(`history?start=${start}&end=${end}&step=300`),
- applyLayout:(layout:LayoutV1,base_revision:string|null)=>request<{layout:LayoutV1}>('layout',{layout,base_revision}),
+ getHistory:(start:number,end:number,series:string,signal?:AbortSignal)=>request<History>(`history?start=${start}&end=${end}&step=300&series=${encodeURIComponent(series)}`,undefined,signal),
+ applyLayout:(layout:LayoutV1,base_revision:string|null,reconcile=false)=>request<{layout:LayoutV1}>('layout',{layout,base_revision,reconcile}),
  restoreLayout:(base_revision:string)=>request<{layout:LayoutV1}>('layout/restore',{base_revision}),
  updateSettings:(settings:Partial<Settings>)=>request<Settings>('settings',settings)
 };

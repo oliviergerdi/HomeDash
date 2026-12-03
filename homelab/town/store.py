@@ -47,6 +47,12 @@ class TownStore:
             if not isinstance(mapping, dict) or len(mapping) > 1000: raise ValueError('invalid settings map')
             allowed = ('media', 'work', 'data', 'tools', 'unassigned') if kind == 'categories' else ('running', 'stopped', 'unknown')
             if any(not isinstance(k, str) or not 0 < len(k) <= 256 or v not in allowed for k, v in mapping.items()): raise ValueError('invalid setting value')
+        return self._merge_settings(patch)
+
+    def learn_intents(self, mapping):
+        return self._merge_settings({'inferred_states': mapping})
+
+    def _merge_settings(self, patch):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             settings = json.loads(db.execute('SELECT doc FROM settings WHERE id=1').fetchone()[0])
@@ -62,12 +68,13 @@ class TownStore:
     def get_layout(self):
         with self.connect() as db: return self._layout(db)
 
-    def apply_layout(self, layout, base_revision):
+    def apply_layout(self, layout, base_revision, reconcile=False):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             old = self._layout(db)
             if base_revision != (old or {}).get('revision'): raise LayoutConflict('layout changed in another window')
-            if old: db.execute('INSERT OR REPLACE INTO layouts VALUES(?,?)', ('previous', json.dumps(old)))
+            if reconcile and old and layout.get('seed') != old.get('seed'): raise ValueError('reconciliation cannot change seed')
+            if old and not reconcile: db.execute('INSERT OR REPLACE INTO layouts VALUES(?,?)', ('previous', json.dumps(old)))
             result = dict(layout, revision=uuid.uuid4().hex)
             db.execute('INSERT OR REPLACE INTO layouts VALUES(?,?)', ('active', json.dumps(result)))
             return result
@@ -106,17 +113,24 @@ class TownStore:
                     db.execute('INSERT INTO events(ts,target,doc) VALUES(?,?,?)', (ts, event.get('target'), json.dumps(event)))
             for id, doc in previous.items():
                 if id not in active:
-                    event = dict(json.loads(doc), transition='closed')
+                    incident = json.loads(doc)
+                    target = incident.get('target')
+                    entity = next((e for group in ('containers', 'volumes') for e in state.get(group, []) if e['id'] == target), None)
+                    known = entity is not None and (entity.get('state') not in ('unknown', 'starting') if 'state' in entity else entity.get('percent') is not None)
+                    if not known:
+                        active[id] = doc
+                        continue
+                    event = dict(incident, transition='closed')
                     db.execute('INSERT INTO events(ts,target,doc) VALUES(?,?,?)', (ts, event.get('target'), json.dumps(event)))
             db.execute('DELETE FROM incident_state')
             db.executemany('INSERT INTO incident_state VALUES(?,?)', active.items())
             for table in ('samples', 'rollups', 'events'): db.execute('DELETE FROM '+table+' WHERE ts<?', (now-86400,))
 
-    def history(self, start, end, step=60):
+    def history(self, start, end, step=60, series_key=None):
         series = {}
         with self.connect() as db:
             rows = db.execute('''SELECT series,CAST(ts / ? AS INTEGER)*?,SUM(total)/SUM(count),MIN(minimum),MAX(maximum),SUM(count)
-                                 FROM rollups WHERE ts>=? AND ts<? GROUP BY series,CAST(ts / ? AS INTEGER) ORDER BY ts''', (step, step, start, end, step))
+                                 FROM rollups WHERE ts>=? AND ts<? AND (? IS NULL OR series=?) GROUP BY series,CAST(ts / ? AS INTEGER) ORDER BY ts''', (step, step, start, end, series_key, series_key, step))
             for key, ts, mean, low, high, count in rows:
                 series.setdefault(key, []).append({'t': ts, 'mean': mean, 'min': low, 'max': high, 'count': count})
             events = [dict(json.loads(doc), t=ts) for ts, doc in db.execute('SELECT ts,doc FROM events WHERE ts>=? AND ts<? ORDER BY ts LIMIT 1000', (start, end))]

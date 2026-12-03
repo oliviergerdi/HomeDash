@@ -40,7 +40,7 @@ def normalise_state(roles, settings, now):
     sources = []
     for sid, ok, last, present in [('docker', docker_ok, sampled, bool(docker)), ('tailscale', tail_ok, sampled, bool(tail)), ('glances', metric_fresh, metric_time, bool(metrics))]:
         sources.append({'id': sid, 'status': 'ok' if ok else 'stale' if present else 'unknown',
-                        'last_success_at': last, 'error': None if ok else 'No recent successful collection',
+                        'last_success_at': last if ok else None, 'error': None if ok else 'No recent successful collection',
                         **({'visibility': 'host-visible'} if sid == 'tailscale' else {})})
     host = dict(metrics.get('host') or {}) if metric_fresh else {}
     for key in ('cpu_percent', 'memory_bytes', 'memory_total_bytes', 'cache_bytes', 'rx_bytes_per_second', 'tx_bytes_per_second'):
@@ -49,7 +49,7 @@ def normalise_state(roles, settings, now):
     host['sampled_at'] = metric_time
     metric_by_name = {c.get('name'): c for c in metrics.get('containers', [])} if metric_fresh else {}
     containers, incidents = [], []
-    stopped = {event.get('id') for event in docker.get('events', []) if event.get('action') == 'stop' and number(event.get('time')) is not None and now-event['time'] <= 180}
+    stopped = {event.get('id'): event['time'] for event in docker.get('events', []) if event.get('action') == 'stop' and number(event.get('time')) is not None and 0 <= now-event['time'] <= 180}
     for c in docker.get('containers') or []:
         name = c.get('name') or 'unnamed'
         labels = c.get('labels') or {}
@@ -57,14 +57,16 @@ def normalise_state(roles, settings, now):
         cid = 'container:unraid:'+identity
         raw_state = c.get('state') or {}
         running = raw_state.get('status') in ('running', 'restarting', 'paused')
-        expected = 'running' if running else settings.get('expected_states', {}).get(cid, 'stopped')
-        if c.get('id') in stopped and not running: expected = 'stopped'
+        expected = settings.get('expected_states', {}).get(cid, 'running' if running else settings.get('inferred_states', {}).get(cid, 'stopped'))
+        finished = timestamp(raw_state.get('finished_at'))
+        stop_time = stopped.get(c.get('id'))
+        if stop_time is not None and not running and expected != 'unknown' and (finished is None or abs(stop_time-finished) <= 2): expected = 'stopped'
         if not docker_ok: state = 'unknown'
         elif raw_state.get('status') in ('restarting', 'created') or raw_state.get('health') == 'starting': state = 'starting'
         elif raw_state.get('status') == 'paused': state = 'stopped'
         elif running: state = 'unhealthy' if raw_state.get('health') == 'unhealthy' else 'running'
         elif raw_state.get('status') in ('exited', 'dead') and expected == 'running': state = 'down'
-        elif raw_state.get('status') in ('exited', 'dead', 'removed'): state = 'stopped'
+        elif raw_state.get('status') in ('exited', 'dead', 'removed'): state = 'unknown' if expected == 'unknown' else 'stopped'
         else: state = 'unknown'
         m = metric_by_name.get(name, {})
         record = {'id': cid, 'runtime_id': c.get('id'), 'name': name, 'image': c.get('image'),
@@ -99,10 +101,11 @@ def normalise_state(roles, settings, now):
     links = [{'a': 'internet', 'b': 'gateway', 'kind': 'wan'}, {'a': 'gateway', 'b': 'unraid', 'kind': 'lan'}, {'a': 'unraid', 'b': 'tailnet', 'kind': 'vpn'}]
     for key, peer in (tail.get('state', {}).get('Peer') or {}).items():
         pid = 'peer:'+str(peer.get('ID') or key)
-        active = bool(peer.get('Active')) and tail_ok
+        peer_ok = tail_ok and tail.get('state', {}).get('BackendState') == 'Running'
+        active = bool(peer.get('Active')) and peer_ok
         connection = 'direct' if active and peer.get('CurAddr') else 'relay' if active and (peer.get('Relay') or peer.get('PeerRelay')) else 'unknown'
         nodes.append(node(pid, 'peer', peer.get('HostName') or peer.get('DNSName') or 'Tailscale peer',
-                          ('online' if peer.get('Online') else 'offline') if tail_ok else 'unknown',
+                          ('online' if peer['Online'] else 'offline') if peer_ok and isinstance(peer.get('Online'), bool) else 'unknown',
                           last_seen_at=timestamp(peer.get('LastSeen')), addresses=peer.get('TailscaleIPs') or [],
                           routes=peer.get('PrimaryRoutes') or [], connection=connection))
         links.append({'a': pid, 'b': 'tailnet', 'kind': 'vpn'})

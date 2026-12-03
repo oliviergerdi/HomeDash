@@ -29,12 +29,28 @@ class TownRuntime:
                         old = copy.deepcopy(c); old['state'] = 'unknown'
                         for key in ('cpu_percent', 'memory_bytes', 'rx_bytes_per_second', 'tx_bytes_per_second'): old[key] = None
                         state['containers'].append(old)
+        with self.lock:
+            for source in state['sources']:
+                if source['status'] != 'ok':
+                    old = next((s for s in self.current['sources'] if s['id'] == source['id']), {})
+                    source['last_success_at'] = old.get('last_success_at')
+            if next(s for s in state['sources'] if s['id'] == 'tailscale')['status'] != 'ok':
+                known = {n['id'] for n in state['nodes']}
+                for node in self.current['nodes']:
+                    if node['kind'] == 'peer' and node['id'] not in known:
+                        old = copy.deepcopy(node); old.update(status='unknown', connection='unknown'); state['nodes'].append(old)
+                        state['links'].append({'a': old['id'], 'b': 'tailnet', 'kind': 'vpn'})
+            if next(s for s in state['sources'] if s['id'] == 'glances')['status'] != 'ok':
+                for volume in self.current['volumes']:
+                    old = copy.deepcopy(volume)
+                    for key in ('size_bytes', 'used_bytes', 'free_bytes', 'percent'): old[key] = None
+                    state['volumes'].append(old)
         try:
             if self.store and not storage_error:
                 if next(s for s in state['sources'] if s['id'] == 'docker')['status'] == 'ok':
                     intents = {c['id']: c['expected_state'] for c in state['containers'] if c['state'] != 'unknown'}
-                    changed = {k:v for k,v in intents.items() if self.settings.get('expected_states', {}).get(k) != v}
-                    if changed: self.settings = self.store.update_settings({'expected_states': changed})
+                    changed = {k:v for k,v in intents.items() if self.settings.get('inferred_states', {}).get(k) != v}
+                    if changed: self.settings = self.store.learn_intents(changed)
                 if self.last_record is None or now-self.last_record >= 20:
                     self.store.record_state(state); self.last_record = now
         except Exception:
@@ -52,6 +68,8 @@ class TownRuntime:
                 for key in ('cpu_percent', 'memory_bytes', 'rx_bytes_per_second', 'tx_bytes_per_second'): c[key] = None
             for key in state['host']:
                 if key != 'sampled_at': state['host'][key] = None
-            for node in state['nodes']: node['status'] = 'unknown'
+            for node in state['nodes']: node.update(status='unknown', connection='unknown')
+            for volume in state['volumes']:
+                for key in ('size_bytes', 'used_bytes', 'free_bytes', 'percent'): volume[key] = None
             state['incidents'] = []
         return state

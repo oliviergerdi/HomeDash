@@ -67,7 +67,7 @@ function allocate(layout:LayoutV1,entity:LayoutInputs['entities'][number]){
  const used=new Set([...Object.values(layout.placements),...Object.values(layout.reservations??{})]);
  const reserved=layout.reservations?.[entity.id];
  if(reserved&&layout.lots.find(l=>l.id===reserved)?.category===category){layout.placements[entity.id]=reserved;delete layout.reservations![entity.id];return;}
- let lot=layout.lots.find(l=>l.category===category&&!l.purpose&&!used.has(l.id));
+ let lot=layout.lots.find(l=>l.category===category&&(!l.purpose||l.purpose==='peer')&&!used.has(l.id));
  if(!lot){overflow(layout,category);lot=layout.lots.find(l=>l.category===category&&!used.has(l.id));}
  if(!lot)throw new Error('No available plot');layout.placements[entity.id]=lot.id;
 }

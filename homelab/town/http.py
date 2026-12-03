@@ -24,7 +24,9 @@ def handle_town_request(handler, runtime, store):
                 query = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
                 end = int(query.get('end', [int(time.time())])[0]); start = int(query.get('start', [end-86400])[0]); step = int(query.get('step', [60])[0])
                 if not 0 <= start < end or end-start > 86400 or step not in (60, 300, 900): raise ValueError('invalid history range or step')
-                return send(200, store.history(start, end, step))
+                series_key = query.get('series', [None])[0]
+                if series_key is not None and len(series_key) > 320: raise ValueError('invalid series')
+                return send(200, store.history(start, end, step, series_key=series_key))
         if handler.command == 'POST' and path != '/api/town/history':
             size = int(handler.headers.get('Content-Length', '0'))
             if size > 1048576: return send(413, {'error': 'request too large'})
@@ -33,7 +35,7 @@ def handle_town_request(handler, runtime, store):
             if not isinstance(body, dict): raise ValueError('expected an object')
             if path == '/api/town/settings': return send(200, store.update_settings(body))
             if path == '/api/town/layout':
-                return send(200, {'layout': store.apply_layout(validate_layout(body.get('layout')), body.get('base_revision'))})
+                return send(200, {'layout': store.apply_layout(validate_layout(body.get('layout')), body.get('base_revision'), reconcile=body.get('reconcile') is True)})
             if path == '/api/town/layout/restore': return send(200, {'layout': store.restore_layout(body.get('base_revision'))})
         return send(404, {'error': 'not found'})
     except LayoutConflict as exc: return send(409, {'error': str(exc)})
