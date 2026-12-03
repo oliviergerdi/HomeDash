@@ -1,5 +1,6 @@
 """The core: polls the configured integrations, keeps alerts and a 24 h history, serves the page and the JSON API."""
 import collections
+import copy
 import hashlib
 import hmac
 import json
@@ -14,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config, integrations
 from .core import INTERVAL, lock, log
+from .town.runtime import TownRuntime
+from .town.store import TownStore
 
 LISTEN = config.general("listen", "LISTEN", "0.0.0.0:9877")
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +27,9 @@ NODE_KINDS = {"globe", "router", "switch", "server", "nas", "mini", "pc", "ap", 
 LINK_TYPES = {"usb"}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json",
         ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png"}
+
+TOWN = None
+TOWN_STORE = None
 
 SOURCES = []           # Integration instances, in poll order
 topo_lock = threading.Lock()   # serialises layout saves
@@ -97,6 +103,16 @@ def loop():
             hist_tick()
         except Exception as e:
             log("history failed:", e)
+        if TOWN is not None:
+            try:
+                with lock:
+                    roles = {}
+                    for source in SOURCES:
+                        for role, data in source.data.items():
+                            roles.setdefault(role, []).append(dict(copy.deepcopy(data), source=source.id, up=source.up))
+                TOWN.update(roles)
+            except Exception as exc:
+                log("town collection failed:", type(exc).__name__)
         time.sleep(max(0.5, INTERVAL - (time.time() - t0)))
 
 
@@ -493,6 +509,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global TOWN, TOWN_STORE
+    try:
+        TOWN_STORE = TownStore(os.path.join(STATE_DIR, "town.sqlite3"))
+    except Exception as exc:
+        log("town storage unavailable:", type(exc).__name__)
+    TOWN = TownRuntime(TOWN_STORE)
     SOURCES[:] = integrations.load()
     log("integrations: %s" % (", ".join(s.id for s in SOURCES) or "none configured"))
     hist_load()

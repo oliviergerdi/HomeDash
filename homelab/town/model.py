@@ -56,7 +56,7 @@ def normalise_state(roles, settings, now):
         cid = 'container:unraid:'+identity
         raw_state = c.get('state') or {}
         running = raw_state.get('status') in ('running', 'restarting', 'paused')
-        expected = settings.get('expected_states', {}).get(cid, 'running' if running else 'stopped')
+        expected = 'running' if running else settings.get('expected_states', {}).get(cid, 'stopped')
         if c.get('id') in stopped and not running: expected = 'stopped'
         if not docker_ok: state = 'unknown'
         elif raw_state.get('status') in ('restarting', 'created') or raw_state.get('health') == 'starting': state = 'starting'
