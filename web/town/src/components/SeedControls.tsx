@@ -1,0 +1,5 @@
+import {useState} from 'react';
+export function SeedControls({seed,previewing,busy,onPreview,onApply,onCancel,onRestore}:{seed:string;previewing:boolean;busy:boolean;onPreview:(seed:string)=>void;onApply:()=>void;onCancel:()=>void;onRestore:()=>void}){
+ const [draft,setDraft]=useState(seed);
+ return <form className="seed-controls" onSubmit={e=>{e.preventDefault();onPreview(draft);}}><label>Layout seed<input value={draft} maxLength={64} onChange={e=>setDraft(e.target.value)} aria-label="Layout seed"/></label><button type="button" disabled={busy} onClick={()=>{const next=crypto.randomUUID().slice(0,8);setDraft(next);onPreview(next);}}>Shuffle</button><button disabled={busy||!draft.trim()}>Preview</button>{previewing&&<><button type="button" className="primary" disabled={busy} onClick={onApply}>Apply layout</button><button type="button" disabled={busy} onClick={onCancel}>Cancel preview</button></>}<button type="button" disabled={busy||previewing} onClick={onRestore}>Restore previous</button></form>;
+}

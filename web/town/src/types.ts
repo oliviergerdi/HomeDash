@@ -1,0 +1,17 @@
+export type Category='media'|'work'|'data'|'tools'|'unassigned'|'topology'|'storage';
+export type ContainerState='running'|'starting'|'unhealthy'|'down'|'stopped'|'unknown';
+export interface Source{id:string;status:'ok'|'stale'|'unknown';last_success_at:number|null;error:string|null;visibility?:string}
+export interface Container{id:string;runtime_id:string;name:string;image:string;category:Category;compose_project:string|null;compose_service:string|null;state:ContainerState;expected_state:'running'|'stopped'|'unknown';sampled_at:number|null;cpu_percent:number|null;memory_bytes:number|null;rx_bytes_per_second:number|null;tx_bytes_per_second:number|null}
+export interface TopologyNode{id:string;kind:'internet'|'gateway'|'host'|'tailnet'|'peer';name:string;status:'online'|'offline'|'unknown';addresses:string[];routes:string[];last_seen_at:number|null;connection:'direct'|'relay'|'unknown'}
+export interface Volume{id:string;name:string;mount:string;percent:number|null;size_bytes:number|null;used_bytes:number|null;free_bytes:number|null}
+export interface Incident{id:string;kind:string;target:string;level:string;text:string}
+export interface TownState{schema_version:1;collected_at:number;sources:Source[];host:{cpu_percent:number|null;memory_bytes:number|null;memory_total_bytes:number|null;cache_bytes:number|null;rx_bytes_per_second:number|null;tx_bytes_per_second:number|null;sampled_at:number|null};containers:Container[];volumes:Volume[];nodes:TopologyNode[];links:{a:string;b:string;kind:string}[];incidents:Incident[]}
+export interface Island{id:string;x:number;z:number;radiusX:number;radiusZ:number;phase:number;hillHeight:number;kind?:'main'|'overflow'|'remote'}
+export interface Road{id:string;points:[number,number][];closed:boolean;islandId?:string}
+export interface Lot{id:string;category:Category;x:number;z:number;width:number;rotation:number;islandId:string;purpose?:string}
+export interface District{id:string;category:Category;name:string;x:number;z:number}
+export interface LayoutV1{schema_version:1;generator_version:'island-v1';seed:string;revision?:string;terrain:{islands:Island[]};roads:Road[];districts:District[];lots:Lot[];placements:Record<string,string>;reservations?:Record<string,string>}
+export interface LayoutInputs{entities:{id:string;category:Category;kind:string;name?:string}[];links:{a:string;b:string;kind:string}[]}
+export interface Settings{categories:Record<string,Category>;expected_states:Record<string,'running'|'stopped'|'unknown'>}
+export interface HistoryPoint{t:number;mean:number;min:number;max:number;count:number}
+export interface History{start:number;end:number;step:number;series:Record<string,HistoryPoint[]>;events:({t:number;transition:string}&Incident)[]}
