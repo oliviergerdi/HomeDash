@@ -39,3 +39,22 @@ class UnraidHostTests(unittest.TestCase):
             self.assertEqual(doc['tailscale']['status'], 'error')
             self.assertTrue(doc['errors'])
 
+    def test_inspect_template_produces_complete_json_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            docker = root/'docker'
+            docker.write_text('''#!/usr/bin/env python3
+import re,sys
+if sys.argv[1]=='ps': print('runtime-id')
+elif sys.argv[1]=='inspect':
+    text=sys.argv[sys.argv.index('--format')+1]
+    text=re.sub(r'{{if .*?}}.*?{{end}}','null',text)
+    text=re.sub(r'{{.*?}}','"value"',text)
+    print(text)
+'''); docker.chmod(0o755)
+            tail = root/'tailscale'; tail.write_text('#!/bin/sh\necho \'{"Peer":{}}\'\n'); tail.chmod(0o755)
+            result = subprocess.run(['bash', 'deploy/unraid/host/read-state.sh'], env={**os.environ, 'PATH': str(root)+':'+os.environ['PATH']}, capture_output=True, text=True, check=True)
+            doc = json.loads(result.stdout)
+            self.assertEqual(doc['docker']['status'], 'ok', result.stderr)
+            self.assertEqual(len(doc['docker']['containers']), 1)
+
