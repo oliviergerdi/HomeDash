@@ -14,7 +14,7 @@ WHOLE_DISK = re.compile(r"^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|hd[a-z]+)$")
 class Glances(Integration):
     kind = "glances"
     title = "Glances"
-    roles = ("host", "storage", "containers", "remote_access")
+    roles = ("host", "storage", "containers", "remote_access", "town_metrics")
     env = {"url": "GLANCES_URL", "iface": "GLANCES_IFACE", "tunnel_container": ("TUNNEL_CONTAINER", "pangolin-site")}
     required = ("url",)
     order = 40
@@ -102,6 +102,16 @@ class Glances(Integration):
                            "tx_bps": (nic.get("bytes_sent_rate_per_sec") or 0) * 8, "speed": nic.get("speed")}
         self.info = {"name": host["hostname"]}
         out = {"host": host, "storage": {"volumes": volumes, "disks": disks}, "containers": {"containers": containers}}
+        out["town_metrics"] = {"sampled_at": now, "host": {
+            "cpu_percent": ql.get("cpu"), "memory_bytes": mem.get("used"), "memory_total_bytes": mem.get("total"),
+            "cache_bytes": mem.get("cached"), "rx_bytes_per_second": nic.get("bytes_recv_rate_per_sec") if nic else None,
+            "tx_bytes_per_second": nic.get("bytes_sent_rate_per_sec") if nic else None},
+            "containers": [{"name": c.get("name"), "cpu_percent": c.get("cpu_percent"), "memory_bytes": c.get("memory_usage"),
+                "rx_bytes_per_second": next((v["rx_bps"] / 8 if v["rx_bps"] is not None else None for v in containers if v["name"] == c.get("name")), None),
+                "tx_bytes_per_second": next((v["tx_bps"] / 8 if v["tx_bps"] is not None else None for v in containers if v["name"] == c.get("name")), None)} for c in ctrs],
+            "volumes": [{"name": f.get("device_name"), "mount": f.get("mnt_point"), "type": f.get("fs_type"),
+                         "size_bytes": f.get("size"), "used_bytes": f.get("used"), "free_bytes": f.get("free"), "percent": f.get("percent")}
+                        for f in self.slow.get("fs") or [] if f.get("size")]}
         if tunnel:
             out["remote_access"] = tunnel
         return out

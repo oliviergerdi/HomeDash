@@ -107,6 +107,8 @@ class Rates:
 
 # What each role means. An integration fills one or more of them; the page and the alerts read roles, not vendors.
 ROLES = {
+    "unraid_host": "read-only Unraid container and tailnet metadata",
+    "town_metrics": "nullable metrics and actual filesystem identities for Server Town",
     "gateway":       "internet link: state, rates, line speed, and the box itself (model, firmware, sensors)",
     "lan_devices":   "devices on the network with Wi-Fi band and signal, and per-device rates",
     "switch_ports":  "Ethernet ports: link, speed, rates and the MACs seen on each",

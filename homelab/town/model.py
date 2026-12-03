@@ -1,0 +1,109 @@
+"""Vendor-independent town state. Absence of evidence never becomes an outage."""
+import datetime
+import hashlib
+import math
+
+
+def number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def timestamp(value):
+    if number(value) is not None: return value
+    try:
+        if value and not value.startswith('0001-'):
+            return datetime.datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+    except (ValueError, TypeError, AttributeError): pass
+    return None
+
+
+def category(name):
+    name = name.lower()
+    if any(x in name for x in ('plex', 'sonarr', 'radarr', 'bazarr', 'readarr', 'overseerr', 'prowlarr', 'tautulli')): return 'media'
+    if any(x in name for x in ('tdarr', 'qbittorrent', 'syncthing', 'shinobi', 'motionboi', 'flaresolverr', 'webdav')): return 'work'
+    if any(x in name for x in ('adguard', 'npm_', 'headscale', 'tailscale', 'postgres', 'redis', '-db', '_db', 'sql', 'supabase', 'gasso', 'ntfy', 'cloudflare')): return 'data'
+    return 'tools'
+
+
+def normalise_state(roles, settings, now):
+    host_entry = next(iter(roles.get('unraid_host', [])), {})
+    metrics = next(iter(roles.get('town_metrics', [])), {})
+    sampled = number(host_entry.get('sampled_at'))
+    fresh = bool(host_entry.get('up')) and sampled is not None and 0 <= now-sampled <= 60
+    metric_time = number(metrics.get('sampled_at'))
+    metric_fresh = bool(metrics.get('up')) and metric_time is not None and 0 <= now-metric_time <= 60
+    docker = host_entry.get('docker') or {}
+    tail = host_entry.get('tailscale') or {}
+    docker_ok = fresh and docker.get('status') == 'ok'
+    tail_ok = fresh and tail.get('status') == 'ok'
+    sources = []
+    for sid, ok, last, present in [('docker', docker_ok, sampled, bool(docker)), ('tailscale', tail_ok, sampled, bool(tail)), ('glances', metric_fresh, metric_time, bool(metrics))]:
+        sources.append({'id': sid, 'status': 'ok' if ok else 'stale' if present else 'unknown',
+                        'last_success_at': last, 'error': None if ok else 'No recent successful collection',
+                        **({'visibility': 'host-visible'} if sid == 'tailscale' else {})})
+    host = dict(metrics.get('host') or {}) if metric_fresh else {}
+    for key in ('cpu_percent', 'memory_bytes', 'memory_total_bytes', 'cache_bytes', 'rx_bytes_per_second', 'tx_bytes_per_second'):
+        host[key] = number(host.get(key))
+    host['cpu_percent'] = max(0, min(100, host['cpu_percent'])) if host['cpu_percent'] is not None else None
+    host['sampled_at'] = metric_time
+    metric_by_name = {c.get('name'): c for c in metrics.get('containers', [])} if metric_fresh else {}
+    containers, incidents = [], []
+    stopped = {event.get('id') for event in docker.get('events', []) if event.get('action') == 'stop' and number(event.get('time')) is not None and now-event['time'] <= 180}
+    for c in docker.get('containers') or []:
+        name = c.get('name') or 'unnamed'
+        labels = c.get('labels') or {}
+        identity = ':'.join(str(labels[k]) for k in ('project', 'service', 'replica')) if all(labels.get(k) for k in ('project', 'service', 'replica')) else name
+        cid = 'container:unraid:'+identity
+        raw_state = c.get('state') or {}
+        running = raw_state.get('status') in ('running', 'restarting', 'paused')
+        expected = settings.get('expected_states', {}).get(cid, 'running' if running else 'stopped')
+        if c.get('id') in stopped and not running: expected = 'stopped'
+        if not docker_ok: state = 'unknown'
+        elif raw_state.get('status') in ('restarting', 'created') or raw_state.get('health') == 'starting': state = 'starting'
+        elif raw_state.get('status') == 'paused': state = 'stopped'
+        elif running: state = 'unhealthy' if raw_state.get('health') == 'unhealthy' else 'running'
+        elif raw_state.get('status') in ('exited', 'dead') and expected == 'running': state = 'down'
+        elif raw_state.get('status') in ('exited', 'dead', 'removed'): state = 'stopped'
+        else: state = 'unknown'
+        m = metric_by_name.get(name, {})
+        record = {'id': cid, 'runtime_id': c.get('id'), 'name': name, 'image': c.get('image'),
+                  'category': settings.get('categories', {}).get(cid, category(name)),
+                  'compose_project': labels.get('project'), 'compose_service': labels.get('service'),
+                  'state': state, 'expected_state': expected, 'sampled_at': sampled,
+                  'cpu_percent': number(m.get('cpu_percent')), 'cpu_semantics': 'docker-core-percent',
+                  'memory_bytes': number(m.get('memory_bytes')), 'rx_bytes_per_second': number(m.get('rx_bytes_per_second')),
+                  'tx_bytes_per_second': number(m.get('tx_bytes_per_second'))}
+        if state in ('stopped', 'down') and docker_ok:
+            for key in ('cpu_percent', 'memory_bytes', 'rx_bytes_per_second', 'tx_bytes_per_second'): record[key] = 0
+        containers.append(record)
+        if state in ('down', 'unhealthy'):
+            incidents.append({'id': 'state:'+cid, 'kind': 'container_'+state, 'target': cid, 'level': 'critical' if state == 'down' else 'warning',
+                              'text': name+(' exited unexpectedly' if state == 'down' else ' has a failing health check')})
+    containers.sort(key=lambda c: c['id'])
+    volumes = []
+    if metric_fresh:
+        for volume in metrics.get('volumes') or []:
+            v = dict(volume)
+            v['id'] = 'volume:'+hashlib.sha256(str(v.get('mount', v.get('name', ''))).encode()).hexdigest()[:16]
+            for key in ('size_bytes', 'used_bytes', 'free_bytes', 'percent'): v[key] = number(v.get(key))
+            volumes.append(v)
+            if v.get('percent') is not None and v['percent'] >= 90:
+                incidents.append({'id': 'capacity:'+v['id'], 'kind': 'capacity', 'target': v['id'], 'level': 'warning', 'text': str(v.get('name'))+' is '+str(round(v['percent']))+'% full'})
+    def node(id, kind, name, status='unknown', **extra):
+        return {'id': id, 'kind': kind, 'name': name, 'status': status, 'last_seen_at': None,
+                'addresses': [], 'routes': [], 'connection': 'unknown', **extra}
+    nodes = [node('internet', 'internet', 'Internet'), node('gateway', 'gateway', 'Router', addresses=['10.0.0.1']),
+             node('unraid', 'host', 'Unraid', 'online' if docker_ok or metric_fresh else 'unknown', addresses=['10.0.0.2']),
+             node('tailnet', 'tailnet', 'Tailscale', 'online' if tail_ok and tail.get('state', {}).get('BackendState') == 'Running' else 'unknown')]
+    links = [{'a': 'internet', 'b': 'gateway', 'kind': 'wan'}, {'a': 'gateway', 'b': 'unraid', 'kind': 'lan'}, {'a': 'unraid', 'b': 'tailnet', 'kind': 'vpn'}]
+    for key, peer in (tail.get('state', {}).get('Peer') or {}).items():
+        pid = 'peer:'+str(peer.get('ID') or key)
+        active = bool(peer.get('Active')) and tail_ok
+        connection = 'direct' if active and peer.get('CurAddr') else 'relay' if active and (peer.get('Relay') or peer.get('PeerRelay')) else 'unknown'
+        nodes.append(node(pid, 'peer', peer.get('HostName') or peer.get('DNSName') or 'Tailscale peer',
+                          ('online' if peer.get('Online') else 'offline') if tail_ok else 'unknown',
+                          last_seen_at=timestamp(peer.get('LastSeen')), addresses=peer.get('TailscaleIPs') or [],
+                          routes=peer.get('PrimaryRoutes') or [], connection=connection))
+        links.append({'a': pid, 'b': 'tailnet', 'kind': 'vpn'})
+    return {'schema_version': 1, 'collected_at': now, 'sources': sources, 'host': host, 'containers': containers,
+            'volumes': volumes, 'nodes': sorted(nodes, key=lambda n: n['id']), 'links': links, 'incidents': incidents}
