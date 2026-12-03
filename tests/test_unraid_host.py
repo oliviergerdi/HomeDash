@@ -48,7 +48,8 @@ import re,sys
 if sys.argv[1]=='ps': print('runtime-id')
 elif sys.argv[1]=='inspect':
     text=sys.argv[sys.argv.index('--format')+1]
-    text=re.sub(r'{{if .*?}}.*?{{end}}','null',text)
+    if '.State.Health' in text: raise SystemExit('Docker: map has no entry for key Health')
+    text=re.sub(r'{{(?:if|with) .*?}}.*?{{end}}','null',text)
     text=re.sub(r'{{.*?}}','"value"',text)
     print(text)
 '''); docker.chmod(0o755)

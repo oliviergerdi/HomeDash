@@ -12,7 +12,7 @@ printf '{}' > "$temp_dir/tailscale"
 if ids=$(timeout 3 docker ps -aq 2>/dev/null); then
     if [[ -n "$ids" ]]; then
         mapfile -t container_ids <<< "$ids"
-        if ! timeout 4 docker inspect --format '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"finished_at":{{json .State.FinishedAt}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}},"labels":{"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"replica":{{json (index .Config.Labels "com.docker.compose.container-number")}}}}' "${container_ids[@]:0:500}" 2>/dev/null | jq -s 'map(.name |= ltrimstr("/"))' > "$temp_dir/containers"; then
+        if ! timeout 4 docker inspect --format '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"finished_at":{{json .State.FinishedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}}},"labels":{"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"replica":{{json (index .Config.Labels "com.docker.compose.container-number")}}}}' "${container_ids[@]:0:500}" 2>/dev/null | jq -s 'map(.name |= ltrimstr("/"))' > "$temp_dir/containers"; then
             docker_status=error; printf '[]' > "$temp_dir/containers"
         fi
     fi
